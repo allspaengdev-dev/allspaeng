@@ -102,12 +102,19 @@ export default function RemesaForm() {
         alert(`✅ ${fundAmount} USDC transferred to Circle Wallet`);
         setFundAmount("");
         balanceCache.clear();
-        await new Promise(resolve => setTimeout(resolve, 2000));
+        
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        
         await Promise.all([
           fetchBalances(address),
           fetchCircleWalletBalance(circleWalletId!),
           fetchGatewayBalance()
         ]);
+        
+        setTimeout(async () => {
+          await fetchCircleWalletBalance(circleWalletId!);
+        }, 3000);
+        
       } else {
         alert(`❌ Transfer failed: ${sendResult?.state}`);
       }
