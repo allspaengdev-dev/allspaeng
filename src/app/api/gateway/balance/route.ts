@@ -10,7 +10,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Falta walletId" }, { status: 400 });
     }
 
-    // ✅ Usar la API de Circle para obtener el balance (sin CORS)
+    // ✅ Usar la API de Circle para obtener el balance
     const response = await client.getWallet({
       id: walletId,
     });

@@ -6,8 +6,16 @@ import { createViemAdapterFromProvider } from "@circle-fin/adapter-viem-v2";
 import { discoverBrowserWallets, connectWallet } from "@/lib/wallet";
 import { useWallets } from "@/context/WalletContext";
 import WalletList from "./WalletList";
+import { ethers } from "ethers";
 
 const kit = new AppKit();
+
+// ✅ LISTA DE RPCs PARA FALLBACK
+const RPC_URLS = [
+  "https://rpc.testnet.arc.network",
+  "https://arc-testnet.public.blastapi.io",
+  "https://rpc.ankr.com/arc_testnet"
+];
 
 // ✅ CACHÉ PARA BALANCES
 const balanceCache = new Map<string, { balance: string; timestamp: number }>();
@@ -16,7 +24,6 @@ const CACHE_DURATION = 30000;
 export default function RemesaForm() {
   const [address, setAddress] = useState<string | null>(null);
   const [circleWalletAddress, setCircleWalletAddress] = useState<string | null>(null);
-  const [circleWalletId, setCircleWalletId] = useState<string | null>(null);
   const [adapter, setAdapter] = useState<any>(null);
   const [recipient, setRecipient] = useState("");
   const [amount, setAmount] = useState("");
@@ -65,7 +72,6 @@ export default function RemesaForm() {
       
       if (data.success) {
         setCircleWalletAddress(data.wallet.address);
-        setCircleWalletId(data.wallet.id);
         console.log("✅ Circle Wallet Address:", data.wallet.address);
         return data.wallet;
       } else {
@@ -79,7 +85,7 @@ export default function RemesaForm() {
   // ✅ FUNCIÓN 2: Fondear Circle Wallet (ABRE METAMASK)
   const handleFundCircleWallet = async () => {
     if (!address) return alert("Connect your wallet first.");
-    if (!circleWalletAddress) return alert("Circle Wallet not available.");
+    if (!circleWalletAddress) return alert("Circle Wallet no disponible.");
     if (!fundAmount || parseFloat(fundAmount) <= 0) {
       return alert("Enter a valid amount.");
     }
@@ -99,24 +105,17 @@ export default function RemesaForm() {
       console.log("📥 Resultado de kit.send():", sendResult);
       
       if (sendResult?.state === "success") {
-        alert(`✅ ${fundAmount} USDC transferred to Circle Wallet`);
+        alert(`✅ ${fundAmount} USDC transferido a Circle Wallet`);
         setFundAmount("");
         balanceCache.clear();
-        
-        await new Promise(resolve => setTimeout(resolve, 3000));
-        
+        await new Promise(resolve => setTimeout(resolve, 2000));
         await Promise.all([
           fetchBalances(address),
-          fetchCircleWalletBalance(circleWalletId!),
-          fetchGatewayBalance()
+          fetchCircleWalletBalance(circleWalletAddress),
+          fetchGatewayBalance(address)
         ]);
-        
-        setTimeout(async () => {
-          await fetchCircleWalletBalance(circleWalletId!);
-        }, 3000);
-        
       } else {
-        alert(`❌ Transfer failed: ${sendResult?.state}`);
+        alert(`❌ Error al transferir: ${sendResult?.state}`);
       }
     } catch (error: any) {
       console.error("❌ Error en fund:", error);
@@ -129,15 +128,15 @@ export default function RemesaForm() {
   // ✅ FUNCIÓN 3: Depositar en Gateway (AUTOMÁTICO)
   const handleDepositToGateway = async () => {
     if (!address) return alert("Connect your wallet first.");
-    if (!circleWalletAddress) return alert("Circle Wallet not available.");
+    if (!circleWalletAddress) return alert("Circle Wallet no disponible.");
     if (!depositAmount || parseFloat(depositAmount) <= 0) {
       return alert("Enter a valid amount.");
     }
     
-    await fetchCircleWalletBalance(circleWalletId!);
+    await fetchCircleWalletBalance(circleWalletAddress);
     
     if (parseFloat(depositAmount) > parseFloat(circleBalance)) {
-      return alert(`Insufficient Circle Wallet balance. You have ${circleBalance} USDC`);
+      return alert(`Insufficient Circle Wallet balance. Tienes ${circleBalance} USDC`);
     }
 
     setIsDepositing(true);
@@ -154,14 +153,14 @@ export default function RemesaForm() {
       const data = await response.json();
       
       if (data.success) {
-        alert(`✅ ${depositAmount} USDC deposited to Gateway`);
+        alert(`✅ ${depositAmount} USDC depositado en Gateway`);
         setDepositAmount("");
         balanceCache.clear();
-        await new Promise(resolve => setTimeout(resolve, 3000));
+        await new Promise(resolve => setTimeout(resolve, 2000));
         await Promise.all([
-          fetchBalances(address),
-          fetchCircleWalletBalance(circleWalletId!),
-          fetchGatewayBalance()
+          fetchGatewayBalance(address),
+          fetchCircleWalletBalance(circleWalletAddress),
+          fetchBalances(address)
         ]);
       } else {
         alert(`❌ Error: ${data.error}`);
@@ -240,7 +239,7 @@ export default function RemesaForm() {
     }
   }
 
-  // ✅ FUNCIÓN 5: Obtener saldo USDC (USANDO API DE CIRCLE DESDE EL SERVIDOR)
+  // ✅ FUNCIÓN 5: Obtener saldo USDC (MetaMask) CON REINTENTOS
   const fetchBalances = async (walletAddress: string) => {
     if (!walletAddress || fetchingRef.current) return;
     
@@ -253,103 +252,114 @@ export default function RemesaForm() {
     fetchingRef.current = true;
     setIsLoadingBalance(true);
     
-    try {
-      console.log(`🔄 Obteniendo balance USDC para: ${walletAddress}`);
-      
-      const response = await fetch("/api/arc/balance", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ walletAddress }),
-      });
-
-      const data = await response.json();
-      console.log("📥 Respuesta de /api/arc/balance:", data);
-      
-      if (data.success) {
-        const balanceValue = parseFloat(data.balance).toFixed(2);
+    let lastError: any;
+    
+    for (let i = 0; i < RPC_URLS.length; i++) {
+      try {
+        console.log(`🔄 Intentando RPC ${i + 1}/${RPC_URLS.length}: ${RPC_URLS[i]}`);
+        const provider = new ethers.JsonRpcProvider(RPC_URLS[i]);
+        
+        const timeoutPromise = new Promise((_, reject) => 
+          setTimeout(() => reject(new Error("Timeout")), 5000)
+        );
+        
+        const balancePromise = provider.getBalance(walletAddress);
+        const balanceRaw = await Promise.race([balancePromise, timeoutPromise]) as bigint;
+        
+        const balanceFormatted = ethers.formatUnits(balanceRaw, 6);
+        const balanceValue = parseFloat(balanceFormatted).toFixed(2);
+        
         balanceCache.set(`usdc_${walletAddress}`, {
           balance: balanceValue,
           timestamp: Date.now()
         });
+        
         setUsdcBalance(balanceValue);
         console.log(`✅ Balance USDC: ${balanceValue}`);
-      } else {
-        console.error("❌ Error en balance de Arc:", data.error);
-        setUsdcBalance("0.00");
+        setIsLoadingBalance(false);
+        fetchingRef.current = false;
+        return;
+      } catch (error) {
+        lastError = error;
+        console.log(`⚠️ RPC ${i + 1} falló:`, error);
+        await new Promise(resolve => setTimeout(resolve, 1000));
       }
-    } catch (error) {
-      console.error("❌ Error fetching USDC balance:", error);
-      if (cached) setUsdcBalance(cached.balance);
-      else setUsdcBalance("0.00");
-    } finally {
-      setIsLoadingBalance(false);
-      fetchingRef.current = false;
     }
+    
+    console.error("❌ Todos los RPCs fallaron:", lastError);
+    if (cached) setUsdcBalance(cached.balance);
+    else setUsdcBalance("0.00");
+    setIsLoadingBalance(false);
+    fetchingRef.current = false;
   };
 
-  // ✅ FUNCIÓN 6: Obtener saldo Circle Wallet (USANDO CIRCLE API)
-  const fetchCircleWalletBalance = async (walletId: string) => {
-    if (!walletId) return;
+  // ✅ FUNCIÓN 6: Obtener saldo Circle Wallet CON REINTENTOS
+  const fetchCircleWalletBalance = async (walletAddress: string) => {
+    if (!walletAddress) return;
     
-    const cached = balanceCache.get(`circle_${walletId}`);
+    const cached = balanceCache.get(`circle_${walletAddress}`);
     if (cached && Date.now() - cached.timestamp < CACHE_DURATION) {
       setCircleBalance(cached.balance);
       return;
     }
     
     setIsLoadingCircle(true);
-    try {
-      const response = await fetch("/api/circle/balance", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ walletId }),
-      });
-
-      const data = await response.json();
-      console.log("📥 Respuesta de /api/circle/balance:", data);
-      
-      if (data.success) {
-        const balanceValue = parseFloat(data.balance).toFixed(2);
-        balanceCache.set(`circle_${walletId}`, {
+    
+    let lastError: any;
+    
+    for (let i = 0; i < RPC_URLS.length; i++) {
+      try {
+        console.log(`🔄 Intentando RPC ${i + 1}/${RPC_URLS.length}: ${RPC_URLS[i]}`);
+        const provider = new ethers.JsonRpcProvider(RPC_URLS[i]);
+        
+        const timeoutPromise = new Promise((_, reject) => 
+          setTimeout(() => reject(new Error("Timeout")), 5000)
+        );
+        
+        const balancePromise = provider.getBalance(walletAddress);
+        const balanceRaw = await Promise.race([balancePromise, timeoutPromise]) as bigint;
+        
+        const balanceFormatted = ethers.formatUnits(balanceRaw, 6);
+        const balanceValue = parseFloat(balanceFormatted).toFixed(2);
+        
+        balanceCache.set(`circle_${walletAddress}`, {
           balance: balanceValue,
           timestamp: Date.now()
         });
+        
         setCircleBalance(balanceValue);
         console.log(`✅ Circle Wallet Balance: ${balanceValue}`);
-      } else {
-        console.error("❌ Error en Circle balance:", data.error);
-        setCircleBalance("0.00");
+        setIsLoadingCircle(false);
+        return;
+      } catch (error) {
+        lastError = error;
+        console.log(`⚠️ RPC ${i + 1} falló:`, error);
+        await new Promise(resolve => setTimeout(resolve, 1000));
       }
-    } catch (error) {
-      console.error("Error fetching Circle Wallet balance:", error);
-      setCircleBalance("0.00");
-    } finally {
-      setIsLoadingCircle(false);
     }
+    
+    console.error("❌ Todos los RPCs fallaron para Circle Wallet:", lastError);
+    if (cached) setCircleBalance(cached.balance);
+    else setCircleBalance("0.00");
+    setIsLoadingCircle(false);
   };
 
   // ✅ FUNCIÓN 7: Obtener saldo Gateway
-  const fetchGatewayBalance = async () => {
-    if (!circleWalletAddress) {
-      console.log("⚠️ Circle Wallet no disponible para Gateway");
-      return;
-    }
+  const fetchGatewayBalance = async (walletAddress: string) => {
+    if (!walletAddress) return;
     
     setIsLoadingGateway(true);
     try {
       const response = await fetch("/api/gateway/balance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ walletAddress: circleWalletAddress }),
+        body: JSON.stringify({ walletAddress }),
       });
 
       const data = await response.json();
+      
       if (data.success) {
-        const balanceValue = parseFloat(data.balance).toFixed(2);
-        setGatewayBalance(balanceValue);
-        console.log(`✅ Gateway Balance ACTUALIZADO EN UI: ${balanceValue} USDC`);
-      } else {
-        setGatewayBalance("0.00");
+        setGatewayBalance(data.balance);
       }
     } catch (error) {
       console.error("Error fetching Gateway balance:", error);
@@ -387,10 +397,8 @@ export default function RemesaForm() {
       const wallet = await getOrCreateCircleWallet(connectedAddress);
       
       if (wallet) {
-        setCircleWalletAddress(wallet.address);
-        setCircleWalletId(wallet.id);
-        await fetchCircleWalletBalance(wallet.id);
-        await fetchGatewayBalance();
+        await fetchCircleWalletBalance(wallet.address);
+        await fetchGatewayBalance(connectedAddress);
       }
       
       setStatus("idle");
@@ -461,19 +469,19 @@ export default function RemesaForm() {
                   disabled={isFunding || !fundAmount}
                   className="px-4 py-1.5 rounded-lg bg-green-600 text-white text-sm font-medium hover:bg-green-700 transition disabled:opacity-50"
                 >
-                  {isFunding ? "⏳" : "Fund (Signature)"}
+                  {isFunding ? "⏳" : "Fund (Firma)"}
                 </button>
               </div>
               <p className="text-[10px] text-slate-400 mt-1">
-                🔐 Transfer USDC from your wallet to Circle Wallet
+                🔐 Transfiere USDC de tu wallet a Circle Wallet (requiere firma)
               </p>
             </div>
           )}
 
-          {/* ✅ DEPOSIT TO GATEWAY */}
+          {/* ✅ DEPOSIT TO GATEWAY (AUTOMÁTICO) */}
           {circleWalletAddress && (
             <div className="bg-purple-50 rounded-lg p-3 border border-purple-200">
-              <div className="text-xs text-slate-500 font-medium mb-2">⚡ Deposit to Gateway</div>
+              <div className="text-xs text-slate-500 font-medium mb-2">⚡ Deposit to Gateway (Automático)</div>
               <div className="flex gap-2">
                 <input
                   value={depositAmount}
@@ -487,11 +495,11 @@ export default function RemesaForm() {
                   disabled={isDepositing || !depositAmount}
                   className="px-4 py-1.5 rounded-lg bg-purple-600 text-white text-sm font-medium hover:bg-purple-700 transition disabled:opacity-50"
                 >
-                  {isDepositing ? "⏳" : "Deposit"}
+                  {isDepositing ? "⏳" : "Deposit (Auto)"}
                 </button>
               </div>
               <p className="text-[10px] text-slate-400 mt-1">
-                ⚡ Deposit USDC from Circle Wallet to Gateway
+                ⚡ Deposita USDC desde Circle Wallet a Gateway (sin abrir MetaMask)
               </p>
             </div>
           )}
@@ -536,16 +544,15 @@ export default function RemesaForm() {
           )}
         </div>
 
-        {/* ✅ REMESA */}
         <button
           onClick={handleSendRemesa}
           disabled={status === "sending"}
           className="w-full py-3 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition disabled:opacity-60"
         >
-          {status === "sending" ? "Sending remittance..." : "🚀 Send Remittance"}
+          {status === "sending" ? "Sending remittance..." : "🚀 Send Remittance (Firma)"}
         </button>
         <p className="text-[10px] text-slate-400 text-center mt-0">
-          🔐 This transaction requires your signature
+          🔐 Esta transacción requiere tu firma (abre MetaMask/Rabby)
         </p>
       </div>
 
