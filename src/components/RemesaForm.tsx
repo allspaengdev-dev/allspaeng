@@ -20,6 +20,7 @@ const CACHE_DURATION = 30000;
 export default function RemesaForm() {
   const [address, setAddress] = useState<string | null>(null);
   const [circleWalletAddress, setCircleWalletAddress] = useState<string | null>(null);
+  const [circleWalletId, setCircleWalletId] = useState<string | null>(null);
   const [adapter, setAdapter] = useState<any>(null);
   const [recipient, setRecipient] = useState("");
   const [amount, setAmount] = useState("");
@@ -68,6 +69,7 @@ export default function RemesaForm() {
       
       if (data.success) {
         setCircleWalletAddress(data.wallet.address);
+        setCircleWalletId(data.wallet.id);
         console.log("✅ Circle Wallet Address:", data.wallet.address);
         return data.wallet;
       } else {
@@ -107,7 +109,7 @@ export default function RemesaForm() {
         await new Promise(resolve => setTimeout(resolve, 2000));
         await Promise.all([
           fetchBalances(address),
-          fetchCircleWalletBalance(circleWalletAddress),
+          fetchCircleWalletBalance(circleWalletId!),
           fetchGatewayBalance()
         ]);
       } else {
@@ -129,7 +131,7 @@ export default function RemesaForm() {
       return alert("Enter a valid amount.");
     }
     
-    await fetchCircleWalletBalance(circleWalletAddress);
+    await fetchCircleWalletBalance(circleWalletId!);
     
     if (parseFloat(depositAmount) > parseFloat(circleBalance)) {
       return alert(`Insufficient Circle Wallet balance. You have ${circleBalance} USDC`);
@@ -155,7 +157,7 @@ export default function RemesaForm() {
         await new Promise(resolve => setTimeout(resolve, 3000));
         await Promise.all([
           fetchBalances(address),
-          fetchCircleWalletBalance(circleWalletAddress),
+          fetchCircleWalletBalance(circleWalletId!),
           fetchGatewayBalance()
         ]);
       } else {
@@ -279,43 +281,42 @@ export default function RemesaForm() {
     }
   };
 
-  // ✅ FUNCIÓN 6: Obtener saldo Circle Wallet
-  const fetchCircleWalletBalance = async (walletAddress: string) => {
-    if (!walletAddress) return;
+  // ✅ FUNCIÓN 6: Obtener saldo Circle Wallet (USANDO CIRCLE API)
+  const fetchCircleWalletBalance = async (walletId: string) => {
+    if (!walletId) return;
     
-    const cached = balanceCache.get(`circle_${walletAddress}`);
+    const cached = balanceCache.get(`circle_${walletId}`);
     if (cached && Date.now() - cached.timestamp < CACHE_DURATION) {
       setCircleBalance(cached.balance);
       return;
     }
     
     setIsLoadingCircle(true);
-    
     try {
-      console.log(`🔄 Obteniendo balance Circle Wallet para: ${walletAddress}`);
-      const provider = new ethers.JsonRpcProvider(RPC_URL);
-      
-      const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error("Timeout")), 5000)
-      );
-      
-      const balancePromise = provider.getBalance(walletAddress);
-      const balanceRaw = await Promise.race([balancePromise, timeoutPromise]) as bigint;
-      
-      const balanceFormatted = ethers.formatUnits(balanceRaw, 6);
-      const balanceValue = parseFloat(balanceFormatted).toFixed(2);
-      
-      balanceCache.set(`circle_${walletAddress}`, {
-        balance: balanceValue,
-        timestamp: Date.now()
+      const response = await fetch("/api/circle/balance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ walletId }),
       });
+
+      const data = await response.json();
+      console.log("📥 Respuesta de /api/circle/balance:", data);
       
-      setCircleBalance(balanceValue);
-      console.log(`✅ Circle Wallet Balance: ${balanceValue}`);
+      if (data.success) {
+        const balanceValue = parseFloat(data.balance).toFixed(2);
+        balanceCache.set(`circle_${walletId}`, {
+          balance: balanceValue,
+          timestamp: Date.now()
+        });
+        setCircleBalance(balanceValue);
+        console.log(`✅ Circle Wallet Balance: ${balanceValue}`);
+      } else {
+        console.error("❌ Error en Circle balance:", data.error);
+        setCircleBalance("0.00");
+      }
     } catch (error) {
-      console.error("❌ Error fetching Circle Wallet balance:", error);
-      if (cached) setCircleBalance(cached.balance);
-      else setCircleBalance("0.00");
+      console.error("Error fetching Circle Wallet balance:", error);
+      setCircleBalance("0.00");
     } finally {
       setIsLoadingCircle(false);
     }
@@ -324,14 +325,12 @@ export default function RemesaForm() {
   // ✅ FUNCIÓN 7: Obtener saldo Gateway
   const fetchGatewayBalance = async () => {
     if (!circleWalletAddress) {
-      console.log("⚠️ Circle Wallet no disponible para consultar Gateway");
+      console.log("⚠️ Circle Wallet no disponible para Gateway");
       return;
     }
     
     setIsLoadingGateway(true);
     try {
-      console.log(`🔄 Consultando balance de Gateway para Circle Wallet: ${circleWalletAddress}`);
-      
       const response = await fetch("/api/gateway/balance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -339,14 +338,11 @@ export default function RemesaForm() {
       });
 
       const data = await response.json();
-      console.log("📥 Respuesta de Gateway balance:", data);
-      
       if (data.success) {
         const balanceValue = parseFloat(data.balance).toFixed(2);
         setGatewayBalance(balanceValue);
         console.log(`✅ Gateway Balance ACTUALIZADO EN UI: ${balanceValue} USDC`);
       } else {
-        console.error("❌ Error en Gateway balance:", data.error);
         setGatewayBalance("0.00");
       }
     } catch (error) {
@@ -386,7 +382,8 @@ export default function RemesaForm() {
       
       if (wallet) {
         setCircleWalletAddress(wallet.address);
-        await fetchCircleWalletBalance(wallet.address);
+        setCircleWalletId(wallet.id);
+        await fetchCircleWalletBalance(wallet.id);
         await fetchGatewayBalance();
       }
       

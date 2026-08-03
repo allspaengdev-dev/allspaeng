@@ -1,77 +1,38 @@
-// src/app/api/gateway/balance/route.ts
+// src/app/api/circle/balance/route.ts
 
 import { NextResponse } from "next/server";
-import { GATEWAY_API_BASE, cleanAddress, isValidEthereumAddress } from "@/lib/gateway";
+import { client } from "@/lib/circleWallet";
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    console.log("📥 Balance request:", body);
-    
-    let { walletAddress } = body;
-    
-    if (!walletAddress) {
-      return NextResponse.json(
-        { error: "Falta walletAddress" },
-        { status: 400 }
-      );
-    }
-    
-    // ✅ LIMPIAR DIRECCIÓN
-    const cleanAddr = cleanAddress(walletAddress);
-    console.log(`📍 Dirección para balance: ${cleanAddr}`);
-    
-    // ✅ VALIDAR FORMATO
-    if (!isValidEthereumAddress(cleanAddr)) {
-      return NextResponse.json(
-        { error: `Dirección inválida: ${cleanAddr}` },
-        { status: 400 }
-      );
+    const { walletId } = await request.json();
+    if (!walletId) {
+      return NextResponse.json({ error: "Falta walletId" }, { status: 400 });
     }
 
-    // ✅ Consultar saldo en Gateway usando el endpoint correcto
-    const response = await fetch(`${GATEWAY_API_BASE}/v1/balances`, {
-      method: "POST",
-      headers: { 
-        "Content-Type": "application/json",
-        "Accept": "application/json"
-      },
-      body: JSON.stringify({
-        token: "USDC",
-        sources: [{ domain: 26, depositor: cleanAddr }], // Domain 26 = Arc Testnet
-      }),
+    // ✅ Usar la API de Circle para obtener el balance (sin CORS)
+    const response = await client.getWallet({
+      id: walletId,
     });
 
-    console.log("📤 Gateway response status:", response.status);
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("❌ Gateway error:", errorText);
-      throw new Error(`Error al consultar balance: ${response.status} ${response.statusText}`);
+    const wallet = response.data?.wallet;
+    if (!wallet) {
+      return NextResponse.json({ error: "Wallet no encontrada" }, { status: 404 });
     }
 
-    const data = await response.json();
-    console.log("📥 Gateway response data:", JSON.stringify(data, null, 2));
+    // El balance viene en la respuesta de la wallet de Circle
+    const balance = wallet.balance || "0";
     
-    // ✅ Extraer el balance correctamente
-    const balances = data.balances || [];
-    const totalBalance = balances.reduce((sum: number, item: any) => {
-      return sum + parseFloat(item.balance || "0");
-    }, 0);
-    
-    const balance = totalBalance.toFixed(2);
-
     return NextResponse.json({
       success: true,
       balance: balance,
-      formatted: `${balance} USDC`,
-      details: balances, // Para depuración
+      formatted: `${parseFloat(balance).toFixed(2)} USDC`,
     });
 
   } catch (error: any) {
-    console.error("❌ Error al consultar balance:", error);
+    console.error("❌ Error al obtener balance:", error);
     return NextResponse.json(
-      { error: error.message || "Error al consultar balance" },
+      { error: error.message || "Error al obtener balance" },
       { status: 500 }
     );
   }
