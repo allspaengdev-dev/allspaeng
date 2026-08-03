@@ -6,12 +6,8 @@ import { createViemAdapterFromProvider } from "@circle-fin/adapter-viem-v2";
 import { discoverBrowserWallets, connectWallet } from "@/lib/wallet";
 import { useWallets } from "@/context/WalletContext";
 import WalletList from "./WalletList";
-import { ethers } from "ethers";
 
 const kit = new AppKit();
-
-// ✅ SOLO RPC OFICIAL DE CIRCLE
-const RPC_URL = "https://rpc.testnet.arc.network";
 
 // ✅ CACHÉ PARA BALANCES
 const balanceCache = new Map<string, { balance: string; timestamp: number }>();
@@ -237,7 +233,7 @@ export default function RemesaForm() {
     }
   }
 
-  // ✅ FUNCIÓN 5: Obtener saldo USDC (MetaMask)
+  // ✅ FUNCIÓN 5: Obtener saldo USDC (USANDO API DE CIRCLE DESDE EL SERVIDOR)
   const fetchBalances = async (walletAddress: string) => {
     if (!walletAddress || fetchingRef.current) return;
     
@@ -252,25 +248,28 @@ export default function RemesaForm() {
     
     try {
       console.log(`🔄 Obteniendo balance USDC para: ${walletAddress}`);
-      const provider = new ethers.JsonRpcProvider(RPC_URL);
       
-      const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error("Timeout")), 5000)
-      );
-      
-      const balancePromise = provider.getBalance(walletAddress);
-      const balanceRaw = await Promise.race([balancePromise, timeoutPromise]) as bigint;
-      
-      const balanceFormatted = ethers.formatUnits(balanceRaw, 6);
-      const balanceValue = parseFloat(balanceFormatted).toFixed(2);
-      
-      balanceCache.set(`usdc_${walletAddress}`, {
-        balance: balanceValue,
-        timestamp: Date.now()
+      const response = await fetch("/api/arc/balance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ walletAddress }),
       });
+
+      const data = await response.json();
+      console.log("📥 Respuesta de /api/arc/balance:", data);
       
-      setUsdcBalance(balanceValue);
-      console.log(`✅ Balance USDC: ${balanceValue}`);
+      if (data.success) {
+        const balanceValue = parseFloat(data.balance).toFixed(2);
+        balanceCache.set(`usdc_${walletAddress}`, {
+          balance: balanceValue,
+          timestamp: Date.now()
+        });
+        setUsdcBalance(balanceValue);
+        console.log(`✅ Balance USDC: ${balanceValue}`);
+      } else {
+        console.error("❌ Error en balance de Arc:", data.error);
+        setUsdcBalance("0.00");
+      }
     } catch (error) {
       console.error("❌ Error fetching USDC balance:", error);
       if (cached) setUsdcBalance(cached.balance);
