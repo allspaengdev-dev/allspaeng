@@ -1,43 +1,30 @@
 // src/lib/gateway.ts
 
 import { initiateDeveloperControlledWalletsClient } from "@circle-fin/developer-controlled-wallets";
-import { ethers } from "ethers";
+import { ethers } from "ethers"; // ✅ IMPORTAR ETHERS
 
-// ✅ CONSTANTES DE GATEWAY
+// ✅ CONSTANTES CORRECTAS DE GATEWAY EN ARC TESTNET
 export const GATEWAY_WALLET_ADDRESS = "0x0077777d7EBA4688BDeF3E311b846F25870A19B9";
 export const ARC_USDC = "0x3600000000000000000000000000000000000000";
 export const GATEWAY_API_BASE = "https://gateway-api-testnet.circle.com";
 
-// ✅ VERIFICAR QUÉ ESTÁ LEYENDO NEXT.JS
-console.log("🔍 ==== VERIFICANDO VARIABLES DE ENTORNO ====");
-console.log("🔑 CIRCLE_API_KEY:", process.env.CIRCLE_API_KEY ? "✅ DEFINIDA" : "❌ UNDEFINED");
-console.log("🔑 CIRCLE_ENTITY_SECRET length:", process.env.CIRCLE_ENTITY_SECRET?.length);
-console.log("🔑 CIRCLE_ENTITY_SECRET value:", process.env.CIRCLE_ENTITY_SECRET);
-console.log("🔑 ENTITY_SECRET (fallback):", process.env.ENTITY_SECRET ? "✅ DEFINIDA" : "❌ UNDEFINED");
-console.log("🔍 ==== FIN VERIFICACIÓN ====");
-
-// ✅ Variables de entorno
+// ✅ VARIABLES DE ENTORNO
 const CIRCLE_API_KEY = process.env.CIRCLE_API_KEY || "";
-const ENTITY_SECRET = process.env.CIRCLE_ENTITY_SECRET || process.env.ENTITY_SECRET || "";
+const CIRCLE_ENTITY_SECRET = process.env.CIRCLE_ENTITY_SECRET || "";
 
-// ✅ Validación
 if (!CIRCLE_API_KEY) {
   console.error("❌ ERROR: CIRCLE_API_KEY no está definida");
 }
-if (!ENTITY_SECRET) {
+if (!CIRCLE_ENTITY_SECRET) {
   console.error("❌ ERROR: CIRCLE_ENTITY_SECRET no está definida");
 }
-if (ENTITY_SECRET && ENTITY_SECRET.length !== 64) {
-  console.error(`❌ ERROR: ENTITY_SECRET tiene ${ENTITY_SECRET.length} caracteres, debe tener 64`);
-}
 
-// ✅ Cliente de Circle
 export const client = initiateDeveloperControlledWalletsClient({
   apiKey: CIRCLE_API_KEY,
-  entitySecret: ENTITY_SECRET,
+  entitySecret: CIRCLE_ENTITY_SECRET,
 });
 
-// ✅ Función para formatear USDC (6 decimales)
+// ✅ FUNCIÓN PARA FORMATEAR USDC (CON ETHERS IMPORTADO)
 export function parseBalance(value: string): bigint {
   try {
     const cleanValue = value.trim();
@@ -50,20 +37,20 @@ export function parseBalance(value: string): bigint {
   }
 }
 
-// ✅ Función para validar dirección Ethereum
+// ✅ FUNCIÓN PARA VALIDAR DIRECCIÓN
 export function isValidEthereumAddress(address: string): boolean {
   if (!address) return false;
   const cleanAddress = address.trim().toLowerCase();
   return /^0x[a-f0-9]{40}$/.test(cleanAddress);
 }
 
-// ✅ Función para limpiar dirección
+// ✅ FUNCIÓN PARA LIMPIAR DIRECCIÓN
 export function cleanAddress(address: string): string {
   if (!address) return "";
   return address.trim().toLowerCase();
 }
 
-// ✅ Función para esperar confirmación de transacción
+// ✅ FUNCIÓN PARA ESPERAR CONFIRMACIÓN
 export async function waitForTxCompletion(txId: string, label: string) {
   console.log(`⏳ Esperando ${label} (txId=${txId})...`);
   

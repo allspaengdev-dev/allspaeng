@@ -58,7 +58,7 @@ export async function POST(request: Request) {
       );
     }
     
-    // ✅ Convertir monto
+    // ✅ CONVERTIR MONTO
     const amountNum = parseFloat(amount);
     if (isNaN(amountNum) || amountNum <= 0) {
       return NextResponse.json({ error: `Monto inválido: ${amount}` }, { status: 400 });
